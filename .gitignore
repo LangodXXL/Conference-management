@@ -1,0 +1,16 @@
+.gradle/
+.kotlin/
+build/
+.idea/
+*.iml
+out/
+
+*.pdf
+/conference-management.sql
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.key
+.DS_Store
