@@ -55,6 +55,16 @@ SELECT registration_id, participant_id, conference_id,
             ELSE 'registered' END
 FROM generated_attendees;
 
+-- Historical fixture purchases use their stored timestamps and amounts.
+SELECT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'tickets'::regclass AND tgname = 'tickets_purchase' AND tgenabled = 'O'
+) AS suspend_ticket_purchase
+\gset
+\if :suspend_ticket_purchase
+    ALTER TABLE tickets DISABLE TRIGGER tickets_purchase;
+\endif
+
 INSERT INTO tickets (registration_id, paid_price, date, paid_type)
 SELECT registration_id,
        base_price + CASE WHEN seat_number IN (1, 2) THEN 500 ELSE 0 END,
@@ -66,6 +76,10 @@ SELECT registration_id,
        CASE WHEN seat_number % 5 = 0 THEN 'offline' ELSE 'online' END
 FROM generated_attendees
 WHERE seat_number <= 90;
+
+\if :suspend_ticket_purchase
+    ALTER TABLE tickets ENABLE TRIGGER tickets_purchase;
+\endif
 
 CREATE TEMP TABLE generated_sessions ON COMMIT DROP AS
 SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id,
