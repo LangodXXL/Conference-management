@@ -6,6 +6,7 @@ build/
 out/
 
 *.pdf
+*.[mM][dD]
 /conference-management.sql
 .env
 .env.*
