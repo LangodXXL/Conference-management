@@ -61,6 +61,6 @@ fun Application.conferenceModule(database: DatabaseAccess) {
             packageLocation = SWAGGER_ASSETS
             faviconLocation = "$SWAGGER_ASSET_PATH/favicon-32x32.png"
         }
-        conferenceRoutes(repositories, ConferenceService(database, repositories), analytics)
+        conferenceRoutes(repositories, ConferenceService(database), analytics)
     }
 }

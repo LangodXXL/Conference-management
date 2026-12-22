@@ -39,9 +39,6 @@ fun Route.conferenceRoutes(repositories: Repositories, service: ConferenceServic
     get("/sessions/{id}/bookings") {
         call.respond(service.bookings(call.id(), call.queryValues().pagination()))
     }
-    post("/conferences/{id}/program") {
-        call.respond(HttpStatusCode.Created, service.addProgram(call.id(), call.receiveJson<ProgramInput>()))
-    }
     get("/analytics/{report}") {
         call.respond(analytics.report(call.parameters["report"].orEmpty(), call.queryValues().pagination()))
     }

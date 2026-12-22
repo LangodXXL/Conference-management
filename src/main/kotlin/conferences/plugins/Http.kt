@@ -68,19 +68,14 @@ private fun databaseFailure(state: String?, constraint: String?): Pair<HttpStatu
         constraint ?: "related_record",
         "Related record is missing or still referenced",
     )
-    "23P01" -> HttpStatusCode.Conflict to ApiError("session_room_overlap", "The room already hosts an overlapping session")
     "23514" -> when (constraint) {
         "ticket_sales_closed" -> HttpStatusCode.Conflict to ApiError(constraint, "Ticket sales have closed")
         "session_booking_capacity" -> HttpStatusCode.Conflict to ApiError(constraint, "Section capacity is exhausted")
-        "session_room_capacity" -> HttpStatusCode.UnprocessableEntity to ApiError(constraint, "Session exceeds room capacity")
         "session_registration_active" -> HttpStatusCode.Conflict to ApiError(
             constraint, "The operation requires an active registration for the session conference",
         )
         "ticket_purchase_immutable", "paid_registration_immutable" -> HttpStatusCode.Conflict to ApiError(
             constraint, "The operation would change purchase history",
-        )
-        "session_report_duration" -> HttpStatusCode.UnprocessableEntity to ApiError(
-            constraint, "Total report duration exceeds the session duration",
         )
         else -> HttpStatusCode.UnprocessableEntity to ApiError(constraint ?: "invalid_data", "Database rule rejected the operation")
     }

@@ -6,6 +6,5 @@ JOIN participants p ON p.id = r.participant_id
 WHERE r.status = 'registered'
   AND c.start_date > (statement_timestamp() AT TIME ZONE 'Europe/Moscow')::date
   AND EXISTS (SELECT 1 FROM tickets t WHERE t.registration_id = r.id)
-  AND EXISTS (SELECT 1 FROM session_availability s WHERE s.conference_id = c.id AND s.available_seats > 0)
   AND NOT EXISTS (SELECT 1 FROM session_registrations b WHERE b.registration_id = r.id)
 ORDER BY c.start_date, c.id, r.id;

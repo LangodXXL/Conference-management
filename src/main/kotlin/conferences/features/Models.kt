@@ -109,30 +109,3 @@ data class PurchaseInput(val participantId: Long, val conferenceId: Long, val pa
 
 @Serializable
 data class BookingInput(val registrationId: Long)
-
-@Serializable
-data class ProgramInput(val sessions: List<ProgramSessionInput>)
-
-@Serializable
-data class ProgramSessionInput(
-    val roomId: Long,
-    val title: String,
-    val startTime: String,
-    val endTime: String,
-    val capacity: Int,
-    val reports: List<ProgramReportInput>,
-)
-
-@Serializable
-data class ProgramReportInput(
-    val speakerId: Long,
-    val title: String,
-    val durationMinutes: Int,
-    val description: String? = null,
-)
-
-@Serializable
-data class Program(val conferenceId: Long, val sessions: List<ProgramSession>)
-
-@Serializable
-data class ProgramSession(val session: Session, val reports: List<Report>)

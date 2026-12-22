@@ -1,4 +1,15 @@
 \set ON_ERROR_STOP on
+\if :{?performance}
+    \set dataset performance
+    \if :{?conference_count}
+    \else
+        \set conference_count 500
+    \endif
+\else
+    \set dataset demo
+    \set conference_count 5
+\endif
+
 BEGIN;
 
 CREATE TEMP TABLE generation_parameters (
@@ -55,15 +66,7 @@ SELECT registration_id, participant_id, conference_id,
             ELSE 'registered' END
 FROM generated_attendees;
 
--- Historical fixture purchases use their stored timestamps and amounts.
-SELECT EXISTS (
-    SELECT 1 FROM pg_trigger
-    WHERE tgrelid = 'tickets'::regclass AND tgname = 'tickets_purchase' AND tgenabled = 'O'
-) AS suspend_ticket_purchase
-\gset
-\if :suspend_ticket_purchase
-    ALTER TABLE tickets DISABLE TRIGGER tickets_purchase;
-\endif
+ALTER TABLE tickets DISABLE TRIGGER tickets_purchase;
 
 INSERT INTO tickets (registration_id, paid_price, date, paid_type)
 SELECT registration_id,
@@ -77,9 +80,7 @@ SELECT registration_id,
 FROM generated_attendees
 WHERE seat_number <= 90;
 
-\if :suspend_ticket_purchase
-    ALTER TABLE tickets ENABLE TRIGGER tickets_purchase;
-\endif
+ALTER TABLE tickets ENABLE TRIGGER tickets_purchase;
 
 CREATE TEMP TABLE generated_sessions ON COMMIT DROP AS
 SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id,
@@ -108,5 +109,7 @@ FROM generated_sessions s
 JOIN generated_attendees a
     ON a.conference_id = s.conference_id AND a.seat_number BETWEEN 1 AND 80
     AND s.slot = 1 + (a.seat_number - 1) / 40;
+
+CALL refresh_conference_statistics();
 
 COMMIT;

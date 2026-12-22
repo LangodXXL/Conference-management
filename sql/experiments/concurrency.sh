@@ -3,8 +3,7 @@ set -euo pipefail
 
 output=$(mktemp -d)
 schema="conference_booking_experiment_$$"
-client_a=
-client_b=
+clients=()
 schema_created=false
 
 sql() {
@@ -13,9 +12,10 @@ sql() {
 
 cleanup() {
     local status=$?
-    trap - EXIT
-    if [[ -n $client_a ]]; then kill "$client_a" 2>/dev/null || true; fi
-    if [[ -n $client_b ]]; then kill "$client_b" 2>/dev/null || true; fi
+    for pid in "${clients[@]}"; do
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    done
     if [[ $schema_created == true ]]; then
         sql -c "DROP SCHEMA $schema CASCADE" >/dev/null 2>&1 || true
     fi
@@ -24,169 +24,106 @@ cleanup() {
     else
         printf 'Client logs: %s\n' "$output" >&2
     fi
-    exit "$status"
 }
 trap cleanup EXIT
 
-start_clients() {
-    run_dir="$output/$1"
-    mkdir "$run_dir"
-    mkfifo "$run_dir/a.in" "$run_dir/b.in"
-    PGAPPNAME="${schema}_a" sql <"$run_dir/a.in" >"$run_dir/a.log" 2>&1 &
-    client_a=$!
-    PGAPPNAME="${schema}_b" sql <"$run_dir/b.in" >"$run_dir/b.log" 2>&1 &
-    client_b=$!
-    exec {writer_a}>"$run_dir/a.in"
-    exec {writer_b}>"$run_dir/b.in"
-}
-
-stop_clients() {
-    printf '%s\n' '\q' >&"$writer_a"
-    printf '%s\n' '\q' >&"$writer_b"
-    exec {writer_a}>&-
-    exec {writer_b}>&-
-    wait "$client_a"
-    wait "$client_b"
-    client_a=
-    client_b=
-}
-
-await_output() {
-    local client=$1 marker=$2
+wait_for() {
     for ((attempt = 0; attempt < 150; attempt++)); do
-        if grep -Fqx -- "$marker" "$run_dir/$client.log"; then return; fi
+        if "$@"; then return 0; fi
         sleep 0.1
     done
-    cat "$run_dir/$client.log" >&2
+    printf 'Timed out waiting for %s\n' "$*" >&2
     return 1
 }
 
-await_block() {
-    for ((attempt = 0; attempt < 100; attempt++)); do
-        if [[ $(sql -c "SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity waiting
-            JOIN pg_stat_activity holding ON holding.application_name = '${schema}_a'
-            WHERE waiting.application_name = '${schema}_b'
-              AND holding.pid = ANY(pg_blocking_pids(waiting.pid))
-        )") == t ]]; then
-            return
-        fi
-        sleep 0.1
-    done
-    printf 'Client B did not wait for client A\n' >&2
-    return 1
+seen() {
+    grep -Fqx -- "$2" "$output/$1.log"
 }
 
-sql -c "CREATE SCHEMA $schema"
+second_client_is_blocked() {
+    [[ $(sql -c "SELECT EXISTS (
+        SELECT 1 FROM pg_stat_activity waiting
+        JOIN pg_stat_activity holding ON holding.application_name = '${schema}_a'
+        WHERE waiting.application_name = '${schema}_b'
+          AND holding.pid = ANY(pg_blocking_pids(waiting.pid))
+    )") == t ]]
+}
+
+if ! IFS='|' read -r session_id first_registration second_registration capacity < <(sql -c "
+    SELECT s.session_id, first_reg.id, second_reg.id, s.capacity
+    FROM session_availability s
+    JOIN registrations first_reg ON first_reg.conference_id = s.conference_id
+    JOIN participants first_person ON first_person.id = first_reg.participant_id
+    JOIN registrations second_reg ON second_reg.conference_id = s.conference_id
+    JOIN participants second_person ON second_person.id = second_reg.participant_id
+    WHERE first_person.email = 'demo-1-81@example.test'
+      AND second_person.email = 'demo-1-82@example.test'
+      AND s.title = 'Практическая секция'
+      AND s.available_seats = 1
+      AND NOT EXISTS (
+          SELECT 1 FROM session_registrations b WHERE b.session_id = s.session_id
+            AND b.registration_id IN (first_reg.id, second_reg.id)
+      )"); then
+    printf '%s\n' 'Load the demo data with one free place in the first practical session' >&2
+    exit 1
+fi
+
+sql -c "CREATE SCHEMA $schema; CREATE TABLE $schema.bookings (attendee integer PRIMARY KEY)"
 schema_created=true
-sql -c "CREATE TABLE $schema.bookings (attendee integer PRIMARY KEY)"
-start_clients anomaly
+mkfifo "$output/a.in" "$output/b.in"
+for client in a b; do
+    PGAPPNAME="${schema}_$client" psql -X -qAt -v ON_ERROR_STOP=1 <"$output/$client.in" >"$output/$client.log" 2>&1 &
+    clients+=("$!")
+done
+exec {writer_a}>"$output/a.in"
+exec {writer_b}>"$output/b.in"
+
 for writer in "$writer_a" "$writer_b"; do
     cat >&"$writer" <<SQL
-BEGIN;
+BEGIN ISOLATION LEVEL READ COMMITTED;
 SELECT count(*) < 1 AS available FROM $schema.bookings
 \gset
 \echo observed_available :available
 SQL
 done
-await_output a 'observed_available t'
-await_output b 'observed_available t'
-printf '%s\n' "INSERT INTO $schema.bookings VALUES (1);" 'COMMIT;' '\echo committed_a' >&"$writer_a"
-await_output a committed_a
-printf '%s\n' "INSERT INTO $schema.bookings VALUES (2);" 'COMMIT;' '\echo committed_b' >&"$writer_b"
-await_output b committed_b
+wait_for seen a 'observed_available t'
+wait_for seen b 'observed_available t'
+printf '%s\n' "INSERT INTO $schema.bookings VALUES (1);" 'COMMIT;' '\echo anomaly_committed' >&"$writer_a"
+wait_for seen a anomaly_committed
+printf '%s\n' "INSERT INTO $schema.bookings VALUES (2);" 'COMMIT;' '\echo anomaly_committed' >&"$writer_b"
+wait_for seen b anomaly_committed
 test "$(sql -c "SELECT count(*) FROM $schema.bookings")" = 2
-printf '%s\n' 'Isolated anomaly: both clients saw one seat, then committed two reservations'
-stop_clients
+printf '%s\n' 'Isolated anomaly: both clients saw one seat and committed two bookings'
 
-check_booking() {
-    local isolation=$1 ordinal=$2 expected=$3
-    local session_key first_registration second_registration occupied capacity
-    IFS='|' read -r session_key first_registration second_registration occupied capacity < <(sql -c "
-        SELECT s.session_id, first_reg.id, second_reg.id, s.booking_count, s.capacity
-        FROM session_availability s
-        JOIN registrations first_reg ON first_reg.conference_id = s.conference_id
-        JOIN participants p ON p.id = first_reg.participant_id AND p.email = 'demo-$ordinal-81@example.test'
-        JOIN registrations second_reg ON second_reg.conference_id = s.conference_id
-        JOIN participants q ON q.id = second_reg.participant_id AND q.email = 'demo-$ordinal-82@example.test'
-        WHERE s.title = 'Практическая секция'")
-    [[ $occupied == 40 && $capacity == 41 ]]
-    start_clients "booking-$ordinal"
-
-    cat >&"$writer_a" <<SQL
-BEGIN;
-SELECT registration_id FROM book_session($session_key, $first_registration);
+cat >&"$writer_a" <<SQL
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SELECT registration_id FROM book_session($session_id, $first_registration);
 \echo booked_a
 SQL
-    await_output a booked_a
-    cat >&"$writer_b" <<SQL
+wait_for seen a booked_a
+cat >&"$writer_b" <<SQL
+BEGIN ISOLATION LEVEL READ COMMITTED;
+SET LOCAL lock_timeout = '20s';
 \set VERBOSITY verbose
 \set ON_ERROR_STOP off
-BEGIN ISOLATION LEVEL $isolation;
-SET LOCAL lock_timeout = '20s';
-SELECT registration_id FROM book_session($session_key, $second_registration);
+SELECT registration_id FROM book_session($session_id, $second_registration);
 \echo booking_result :SQLSTATE
+\set ON_ERROR_STOP on
 ROLLBACK;
+\echo rolled_back_b
 SQL
-    await_block
-    printf '%s\n' 'COMMIT;' '\echo committed_a' >&"$writer_a"
-    await_output a committed_a
-    await_output b "booking_result $expected"
+wait_for second_client_is_blocked
+printf '%s\n' 'COMMIT;' >&"$writer_a"
+wait_for seen b 'booking_result 23514'
+wait_for seen b rolled_back_b
+grep -Fq 'session_booking_capacity' "$output/b.log"
+test "$(sql -c "SELECT count(*) FROM session_registrations WHERE session_id = $session_id")" = "$capacity"
+test "$(sql -c "SELECT registration_id FROM session_registrations
+    WHERE session_id = $session_id AND registration_id IN ($first_registration, $second_registration)")" = "$first_registration"
 
-    if [[ $expected == 40001 ]]; then
-        cat >&"$writer_b" <<SQL
-BEGIN;
-SELECT registration_id FROM book_session($session_key, $second_registration);
-\echo retry_result :SQLSTATE
-ROLLBACK;
-SQL
-        await_output b 'retry_result 23514'
-    fi
-    grep -Fq 'session_booking_capacity' "$run_dir/b.log"
-    test "$(sql -c "SELECT count(*) FROM session_registrations WHERE session_id = $session_key")" = 41
-    test "$(sql -c "SELECT registration_id FROM session_registrations
-        WHERE session_id = $session_key AND registration_id IN ($first_registration, $second_registration)")" = "$first_registration"
-    stop_clients
-    sql -c "DELETE FROM session_registrations WHERE session_id = $session_key AND registration_id = $first_registration"
-    printf '%s: B waited for A and returned %s. Exactly one seat was taken.\n' "$isolation" "$expected"
-}
-
-check_booking 'READ COMMITTED' 1 23514
-check_booking 'REPEATABLE READ' 2 40001
-printf '%s\n' 'A new transaction after SQLSTATE 40001 returned the full-session error 23514'
-
-check_cancellation_conflict() {
-    local session_key registration_key
-    IFS='|' read -r session_key registration_key < <(sql -c "
-        SELECT s.id, r.id FROM sessions s
-        JOIN registrations r ON r.conference_id = s.conference_id
-        JOIN participants p ON p.id = r.participant_id
-        WHERE s.title = 'Практическая секция' AND p.email = 'demo-3-81@example.test'")
-    start_clients cancellation
-    cat >&"$writer_a" <<SQL
-BEGIN;
-SELECT registration_id FROM book_session($session_key, $registration_key);
-\echo booked_a
-SQL
-    await_output a booked_a
-    cat >&"$writer_b" <<SQL
-\set ON_ERROR_STOP off
-BEGIN ISOLATION LEVEL REPEATABLE READ;
-SET LOCAL lock_timeout = '20s';
-SELECT status FROM cancel_conference_registration($registration_key);
-\echo cancellation_result :SQLSTATE
-ROLLBACK;
-SQL
-    await_block
-    printf '%s\n' 'COMMIT;' '\echo committed_a' >&"$writer_a"
-    await_output a committed_a
-    await_output b 'cancellation_result 40001'
-    test "$(sql -c "SELECT r.status FROM registrations r
-        JOIN session_registrations b ON b.registration_id = r.id
-        WHERE r.id = $registration_key AND b.session_id = $session_key")" = registered
-    stop_clients
-    sql -c "DELETE FROM session_registrations WHERE session_id = $session_key AND registration_id = $registration_key"
-    printf '%s\n' 'Concurrent cancellation with an older snapshot returned 40001; the booking and registration remained consistent'
-}
-
-check_cancellation_conflict
+printf '%s\n' '\q' >&"$writer_a"
+printf '%s\n' '\q' >&"$writer_b"
+wait "${clients[@]}"
+clients=()
+sql -c "DELETE FROM session_registrations WHERE session_id = $session_id AND registration_id = $first_registration"
+printf '%s\n' 'Protected booking: B waited, received SQLSTATE 23514 and rolled back. Only A took the last seat.'

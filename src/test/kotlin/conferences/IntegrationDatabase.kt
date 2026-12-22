@@ -91,8 +91,8 @@ internal fun Connection.conference(name: String = "Database Conference", start: 
 internal fun Connection.participant(email: String): Long =
     id("INSERT INTO participants (first_name, last_name, email) VALUES ('Ada', 'Lovelace', ?) RETURNING id", email)
 
-internal fun Connection.room(capacity: Int = 20): Long =
-    id("INSERT INTO rooms (name, building, capacity) VALUES ('Hall', 'Campus', ?) RETURNING id", capacity)
+internal fun Connection.room(): Long =
+    id("INSERT INTO rooms (name, building, capacity) VALUES ('Hall', 'Campus', 20) RETURNING id")
 
 internal fun Connection.session(conferenceId: Long, roomId: Long, capacity: Int, hour: Int = 10): Long =
     id(

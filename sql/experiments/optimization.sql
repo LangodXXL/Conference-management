@@ -1,6 +1,11 @@
 \set ON_ERROR_STOP on
 \pset pager off
-\ir optimization_parameters.sql
+
+SELECT r.conference_id, r.id AS registration_id
+FROM registrations r
+JOIN participants p ON p.id = r.participant_id
+WHERE p.email = 'performance-251-1@example.test'
+\gset
 
 SELECT (SELECT count(*) FROM registrations) AS registrations,
        (SELECT count(*) FROM tickets) AS tickets,

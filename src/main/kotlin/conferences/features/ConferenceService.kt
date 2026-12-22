@@ -3,11 +3,9 @@ package conferences.features
 import conferences.common.MissingEntity
 import conferences.common.Page
 import conferences.common.Pagination
-import conferences.common.checkInput
 import conferences.common.paidType
 import conferences.common.positiveId
 import conferences.database.Bookings
-import conferences.database.Conferences
 import conferences.database.DatabaseAccess
 import conferences.database.Sessions
 import conferences.database.jdbcConnection
@@ -21,7 +19,6 @@ import java.time.LocalDateTime
 
 class ConferenceService(
     private val database: DatabaseAccess,
-    private val repositories: Repositories,
 ) {
     suspend fun purchase(input: PurchaseInput): Ticket {
         val participantId = input.participantId.positiveId("participantId")
@@ -62,27 +59,6 @@ class ConferenceService(
             .orderBy(Bookings.registrationId, SortOrder.ASC).limit(pagination.limit).offset(pagination.offset)
             .map { Booking(it[Bookings.sessionId], it[Bookings.registrationId]) }
         pagination.page(items)
-    }
-
-    suspend fun addProgram(conferenceId: Long, input: ProgramInput): Program {
-        checkInput(input.sessions.isNotEmpty(), "Provide at least one session")
-        return database.query {
-            if (Conferences.select(Conferences.id).where { Conferences.id eq conferenceId }.firstOrNull() == null) {
-                throw MissingEntity("Conference $conferenceId was not found")
-            }
-            val sessions = input.sessions.map { entry ->
-                val session = repositories.sessions.insert(
-                    SessionInput(conferenceId, entry.roomId, entry.title, entry.startTime, entry.endTime, entry.capacity),
-                )
-                val reports = entry.reports.map { report ->
-                    repositories.reports.insert(
-                        ReportInput(session.id, report.speakerId, report.title, report.durationMinutes, report.description),
-                    )
-                }
-                ProgramSession(session, reports)
-            }
-            Program(conferenceId, sessions)
-        }
     }
 }
 

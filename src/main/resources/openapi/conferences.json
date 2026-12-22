@@ -3,7 +3,7 @@
   "info": {
     "title": "Conference Management API",
     "version": "1.0.0",
-    "description": "Create a conference, participants and a room. Add the program, purchase a ticket, book a seat and cancel the registration."
+    "description": "Create a conference, participants and a room. Purchase a ticket, book a seat and cancel the registration."
   },
   "servers": [
     {
@@ -1420,58 +1420,6 @@
         }
       }
     },
-    "/conferences/{id}/program": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/Id"
-        }
-      ],
-      "post": {
-        "tags": [
-          "Conferences"
-        ],
-        "operationId": "addProgram",
-        "summary": "Add sessions and reports to a conference",
-        "description": "The operation is atomic across all entries in the request.",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProgramInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Program entries created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Program"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "415": {
-            "$ref": "#/components/responses/UnsupportedMediaType"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableEntity"
-          }
-        }
-      }
-    },
     "/analytics/{report}": {
       "get": {
         "tags": [
@@ -2354,139 +2302,6 @@
             "format": "int64",
             "minimum": 1,
             "example": 1
-          }
-        }
-      },
-      "ProgramReportInput": {
-        "type": "object",
-        "required": [
-          "speakerId",
-          "title",
-          "durationMinutes"
-        ],
-        "properties": {
-          "speakerId": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "example": 1
-          },
-          "title": {
-            "type": "string",
-            "example": "Эволюция схемы PostgreSQL",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "durationMinutes": {
-            "type": "integer",
-            "minimum": 1,
-            "example": 30
-          },
-          "description": {
-            "type": "string",
-            "example": "Практический пример",
-            "maxLength": 4000,
-            "nullable": true
-          }
-        }
-      },
-      "ProgramSessionInput": {
-        "type": "object",
-        "required": [
-          "roomId",
-          "title",
-          "startTime",
-          "endTime",
-          "capacity",
-          "reports"
-        ],
-        "properties": {
-          "roomId": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "example": 1
-          },
-          "title": {
-            "type": "string",
-            "example": "Эволюция схемы PostgreSQL",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "startTime": {
-            "type": "string",
-            "example": "2090-06-15T10:00:00",
-            "description": "Local Moscow time in ISO 8601 format"
-          },
-          "endTime": {
-            "type": "string",
-            "example": "2090-06-15T11:00:00",
-            "description": "Local Moscow time in ISO 8601 format"
-          },
-          "capacity": {
-            "type": "integer",
-            "minimum": 1,
-            "example": 40
-          },
-          "reports": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProgramReportInput"
-            }
-          }
-        }
-      },
-      "ProgramInput": {
-        "type": "object",
-        "required": [
-          "sessions"
-        ],
-        "properties": {
-          "sessions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProgramSessionInput"
-            },
-            "minItems": 1
-          }
-        }
-      },
-      "ProgramSession": {
-        "type": "object",
-        "required": [
-          "session",
-          "reports"
-        ],
-        "properties": {
-          "session": {
-            "$ref": "#/components/schemas/Session"
-          },
-          "reports": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Report"
-            }
-          }
-        }
-      },
-      "Program": {
-        "type": "object",
-        "required": [
-          "conferenceId",
-          "sessions"
-        ],
-        "properties": {
-          "conferenceId": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "example": 1
-          },
-          "sessions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProgramSession"
-            }
           }
         }
       },

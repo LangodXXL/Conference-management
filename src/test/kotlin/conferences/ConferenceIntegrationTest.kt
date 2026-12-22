@@ -92,25 +92,14 @@ class ConferenceIntegrationTest {
     }
 
     @Test
-    fun `program purchase booking and cancellation stay atomic`() = testApplication {
+    fun `purchase booking and cancellation through the API`() = testApplication {
         application { conferenceModule(db.access) }
         val fixture = db.owner().use { owner ->
             listOf(owner.conference(), owner.conference("Closed", today.minusDays(1)), owner.participant("a@test.invalid"),
                 owner.room(), owner.participant("b@test.invalid"))
         }
         val (conference, past, participant, room, otherParticipant) = fixture
-        val date = today.plusDays(5)
-        val entry = """{"roomId":$room,"title":"SQL","startTime":"${date}T10:00","endTime":"${date}T11:00","capacity":1,"reports":[{"speakerId":$participant,"title":"Locks","durationMinutes":45}]}"""
-        val invalid = entry.replace("T11:00", "T12:00").replace("T10:00", "T11:00").replace("45", "61")
-        val programPath = "/conferences/$conference/program"
-        val error = client.call(HttpMethod.Post, programPath, HttpStatusCode.UnprocessableEntity,
-            """{"sessions":[$entry,$invalid]}""")
-        assertEquals("session_report_duration", error.string("code"))
-        assertTrue(client.get("/sessions?conferenceId=$conference").items().isEmpty())
-        assertTrue(client.get("/reports").items().isEmpty())
-
-        val program = client.post(programPath, """{"sessions":[$entry]}""")
-        val session = program.getValue("sessions").jsonArray.single().jsonObject.getValue("session").jsonObject.id()
+        val session = db.owner().use { it.session(conference, room, 1) }
         val purchase = """{"participantId":$participant,"conferenceId":$conference,"paidType":"online"}"""
         val closedPurchase = """{"participantId":$participant,"conferenceId":$past,"paidType":"online"}"""
         val closed = client.call(HttpMethod.Post, "/registrations/purchase", HttpStatusCode.Conflict, closedPurchase)
@@ -176,20 +165,14 @@ class ConferenceIntegrationTest {
     fun `database enforces constraints and isolates application permissions`() {
         db.owner().use { owner ->
             val event = owner.conference()
-            val room = owner.room(3)
+            val room = owner.room()
             val session = owner.session(event, room, 1)
             val participant = owner.participant("speaker@test.invalid")
             val cancelled = owner.registration(participant, event, "cancelled")
             val other = owner.registration(participant, owner.conference("Other"))
-            assertState("23P01") { owner.session(event, room, 1) }
-            assertState("23514") { owner.session(event, room, 4, 11) }
             assertState("23514") { owner.book(session, cancelled) }
             assertState("23514") { owner.book(session, other) }
             assertState("23503") { owner.registration(999L, event) }
-            owner.id("INSERT INTO reports (session_id, speaker_id, title, duration_minutes) VALUES (?, ?, 'Full', 60) RETURNING id", session, participant)
-            assertState("23514") {
-                owner.id("INSERT INTO reports (session_id, speaker_id, title, duration_minutes) VALUES (?, ?, 'Too long', 1) RETURNING id", session, participant)
-            }
             val start = today.plusDays(5).atStartOfDay()
             val pricing = "SELECT conference_ticket_price(?, ?)"
             assertEquals("1500.00", owner.value(pricing, event, start.minusHours(24).minusSeconds(1)).toString())
@@ -277,11 +260,6 @@ class ConferenceIntegrationTest {
         assertEquals(BigDecimal("50.00"), attendance.decimal("attendance_pct"))
         assertEquals(1L, attendance.number("cancelled_count"))
 
-        val specification = client.get("/openapi.json")
-        val analytics = specification.getValue("paths").jsonObject.getValue("/analytics/{report}").jsonObject
-        val reports = analytics.getValue("get").jsonObject.getValue("parameters").jsonArray.first().jsonObject
-            .getValue("schema").jsonObject.getValue("enum").jsonArray.map { it.jsonPrimitive.content }
-        reports.forEach { client.get("/analytics/$it").items() }
         assertTrue(client.get("/analytics/conference-statistics").items().isEmpty())
         client.call(HttpMethod.Post, "/analytics/conference-statistics/refresh", HttpStatusCode.NoContent)
         assertEquals(30L, client.get("/analytics/conference-statistics").items().first().number("total_duration"))

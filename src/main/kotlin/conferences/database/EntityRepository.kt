@@ -61,11 +61,9 @@ class CrudRepository<I, V>(
     filters: Map<String, (String) -> Op<Boolean>> = emptyMap(),
     sorts: Map<String, Expression<*>> = emptyMap(),
 ) : EntityRepository<V>(database, table, map, filters, sorts) {
-    suspend fun create(input: I): V = database.query { insert(input) }
-
-    internal fun insert(input: I): V {
+    suspend fun create(input: I): V = database.query {
         val id = table.insert { write(it, input) }[table.id]
-        return find(id)
+        find(id)
     }
 
     suspend fun replace(id: Long, input: I): V = database.query {
