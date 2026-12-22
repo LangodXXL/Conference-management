@@ -29,10 +29,20 @@ dependencies {
     runtimeOnly("org.flywaydb:flyway-database-postgresql:11.8.2")
     runtimeOnly("ch.qos.logback:logback-classic:1.5.18")
     runtimeOnly("org.webjars:swagger-ui:5.31.0")
+
+    testImplementation(platform("org.junit:junit-bom:5.14.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testImplementation("org.testcontainers:testcontainers-postgresql:2.0.4")
+    testImplementation("io.ktor:ktor-server-test-host-jvm:$ktorVersion")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
 kotlin {
     jvmToolchain(17)
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 application {

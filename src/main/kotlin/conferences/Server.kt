@@ -13,7 +13,6 @@ import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondRedirect
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
@@ -44,7 +43,6 @@ fun Application.conferenceModule(database: DatabaseAccess) {
     val specification = requireNotNull(loader.getResource("/$OPENAPI_RESOURCE")).readText()
 
     routing {
-        get("/") { call.respondRedirect("/swagger") }
         get("/openapi.json") { call.respondText(specification, ContentType.Application.Json) }
         val assets = mapOf(
             "swagger-ui.css" to ContentType.Text.CSS,

@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!gradlew
+!build.gradle.kts
+!settings.gradle.kts
+!gradle.properties
+!gradle/
+!gradle/wrapper/
+!gradle/wrapper/**
+!src/
+!src/main/
+!src/main/**
+!sql/
+!sql/analytics/
+!sql/analytics/**

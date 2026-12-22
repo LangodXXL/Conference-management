@@ -1,0 +1,60 @@
+x-application: &application
+  image: conference-management:local
+  build: .
+
+services:
+  db:
+    image: postgres:16.16-bookworm
+    environment:
+      POSTGRES_DB: conferences
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+      - ./sql/security/create-app-role.sql:/setup/create-app-role.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "conferences"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  migrate:
+    <<: *application
+    command: ["conferences.database.MigrationsKt"]
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/conferences
+      DB_USER: conference_migrator
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    depends_on:
+      db:
+        condition: service_healthy
+  grants:
+    image: postgres:16.16-bookworm
+    entrypoint: ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-f", "/setup/grant-app-access.sql"]
+    environment:
+      PGHOST: db
+      PGDATABASE: conferences
+      PGUSER: conference_migrator
+      PGPASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - ./sql/security/grant-app-access.sql:/setup/grant-app-access.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  app:
+    <<: *application
+    environment:
+      APP_DB_URL: jdbc:postgresql://db:5432/conferences
+      APP_DB_USER: conference_app
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    depends_on:
+      grants:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

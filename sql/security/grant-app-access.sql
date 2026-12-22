@@ -1,9 +1,12 @@
 \set ON_ERROR_STOP on
+
 BEGIN;
 
-SELECT current_database() AS database_name
-\gset
-GRANT CONNECT ON DATABASE :"database_name" TO conference_app;
+DO $$
+BEGIN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO conference_app', current_database());
+END
+$$;
 
 GRANT USAGE ON SCHEMA public TO conference_app;
 

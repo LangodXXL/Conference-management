@@ -7,6 +7,7 @@ out/
 
 *.pdf
 *.[mM][dD]
+!/README.md
 /conference-management.sql
 .env
 .env.*
