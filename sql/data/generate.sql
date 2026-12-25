@@ -12,104 +12,77 @@
 
 BEGIN;
 
-CREATE TEMP TABLE generation_parameters (
-    conference_count integer NOT NULL CHECK (conference_count BETWEEN 1 AND 10000),
-    dataset text NOT NULL CHECK (dataset IN ('demo', 'performance'))
-) ON COMMIT DROP;
-
-INSERT INTO generation_parameters VALUES (:'conference_count', :'dataset');
-
 INSERT INTO rooms (name, building, capacity)
-VALUES ('Зал генератора', :'dataset', 80)
-RETURNING id AS room_id
+VALUES ('Зал генератора', :'dataset', 80) RETURNING id AS room_id
 \gset
 
 CREATE TEMP TABLE generated_conferences ON COMMIT DROP AS
-SELECT nextval(pg_get_serial_sequence('conferences', 'id')) AS id,
-       n AS ordinal,
-       CASE WHEN n % 5 = 0 THEN DATE '2024-01-01' + n
-            ELSE DATE '2090-01-01' + n END AS event_date,
-       (1000 + n % 20 * 100)::numeric(10, 2) AS base_price
-FROM generation_parameters p
-CROSS JOIN LATERAL generate_series(1, p.conference_count) AS series(n);
+WITH inserted AS (
+    INSERT INTO conferences (name, start_date, end_date, location, base_price)
+    SELECT format('%s · Технологии и исследования %s', :'dataset', n), event_day, event_day,
+           CASE WHEN n % 2 = 0 THEN 'Казань' ELSE 'Москва' END, 1000 + n % 20 * 100
+    FROM generate_series(1, :'conference_count'::integer) AS series(n)
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN n % 5 = 0 THEN DATE '2024-01-01' + n ELSE DATE '2090-01-01' + n END
+    ) AS dates(event_day)
+    RETURNING id, name, start_date, base_price
+)
+SELECT id, split_part(name, ' ', -1)::integer AS ordinal, start_date, base_price FROM inserted;
 
-INSERT INTO conferences (id, name, start_date, end_date, location, base_price)
-OVERRIDING SYSTEM VALUE
-SELECT id, format('%s · %s %s', :'dataset',
-                  (ARRAY['Разработка ПО', 'Анализ данных', 'Облачные системы'])[1 + ordinal % 3],
-                  ordinal),
-       event_date, event_date,
-       (ARRAY['Москва', 'Казань', 'Санкт-Петербург'])[1 + ordinal % 3], base_price
-FROM generated_conferences;
+INSERT INTO participants (first_name, last_name, email, organization)
+SELECT CASE WHEN n % 2 = 0 THEN 'Анна' ELSE 'Павел' END,
+       CASE WHEN n % 2 = 0 THEN 'Соколова' ELSE 'Смирнов' END,
+       format('%s-%s-%s@example.test', :'dataset', c.ordinal, n), 'Учебный технопарк'
+FROM generated_conferences c CROSS JOIN generate_series(1, 100) AS seats(n);
 
-CREATE TEMP TABLE generated_attendees ON COMMIT DROP AS
-SELECT nextval(pg_get_serial_sequence('participants', 'id')) AS participant_id,
-       nextval(pg_get_serial_sequence('registrations', 'id')) AS registration_id,
-       c.id AS conference_id, c.ordinal, n AS seat_number, c.event_date, c.base_price
+INSERT INTO registrations (participant_id, conference_id, status)
+SELECT p.id, c.id, CASE WHEN n BETWEEN 83 AND 90 THEN 'cancelled'
+                        WHEN c.start_date < DATE '2025-01-01' AND n <= 82 THEN 'attended'
+                        ELSE 'registered' END
+FROM generated_conferences c CROSS JOIN generate_series(1, 100) AS seats(n)
+JOIN participants p ON p.email = format('%s-%s-%s@example.test', :'dataset', c.ordinal, n);
+
+CREATE TEMP VIEW generated_attendees AS
+SELECT r.id AS registration_id, r.participant_id, r.conference_id, c.start_date, c.base_price,
+       split_part(split_part(p.email, '@', 1), '-', 3)::integer AS seat_number
 FROM generated_conferences c
-CROSS JOIN generate_series(1, 100) AS series(n);
-
-INSERT INTO participants (id, first_name, last_name, email, organization)
-OVERRIDING SYSTEM VALUE
-SELECT participant_id,
-       (ARRAY['Анна', 'Павел', 'Мария', 'Егор'])[1 + seat_number % 4],
-       (ARRAY['Орлов', 'Соколова', 'Смирнов', 'Волкова'])[1 + (seat_number + ordinal) % 4],
-       format('%s-%s-%s@example.test', :'dataset', ordinal, seat_number),
-       CASE WHEN seat_number % 4 = 0 THEN NULL ELSE 'Учебный технопарк' END
-FROM generated_attendees;
-
-INSERT INTO registrations (id, participant_id, conference_id, status)
-OVERRIDING SYSTEM VALUE
-SELECT registration_id, participant_id, conference_id,
-       CASE WHEN seat_number BETWEEN 83 AND 90 THEN 'cancelled'
-            WHEN event_date < DATE '2025-01-01' AND seat_number <= 82 THEN 'attended'
-            ELSE 'registered' END
-FROM generated_attendees;
+JOIN registrations r ON r.conference_id = c.id
+JOIN participants p ON p.id = r.participant_id;
 
 ALTER TABLE tickets DISABLE TRIGGER tickets_purchase;
 
 INSERT INTO tickets (registration_id, paid_price, date, paid_type)
-SELECT registration_id,
-       base_price + CASE WHEN seat_number IN (1, 2) THEN 500 ELSE 0 END,
-       event_date::timestamp - CASE seat_number
+SELECT registration_id, base_price + CASE WHEN seat_number IN (1, 2) THEN 500 ELSE 0 END,
+       start_date::timestamp - CASE seat_number
            WHEN 1 THEN INTERVAL '24 hours'
            WHEN 2 THEN INTERVAL '1 second'
            WHEN 3 THEN INTERVAL '24 hours 1 second'
            ELSE make_interval(days => 2 + seat_number % 30) END,
        CASE WHEN seat_number % 5 = 0 THEN 'offline' ELSE 'online' END
-FROM generated_attendees
-WHERE seat_number <= 90;
+FROM generated_attendees WHERE seat_number <= 90;
 
 ALTER TABLE tickets ENABLE TRIGGER tickets_purchase;
 
-CREATE TEMP TABLE generated_sessions ON COMMIT DROP AS
-SELECT nextval(pg_get_serial_sequence('sessions', 'id')) AS id,
-       c.id AS conference_id, c.event_date, series.slot
-FROM generated_conferences c
-CROSS JOIN generate_series(1, 2) AS series(slot);
-
-INSERT INTO sessions (id, conference_id, room_id, title, start_time, end_time, capacity)
-OVERRIDING SYSTEM VALUE
-SELECT id, conference_id, :room_id,
-       CASE slot WHEN 1 THEN 'Практическая секция' ELSE 'Исследовательская секция' END,
-       event_date + CASE slot WHEN 1 THEN TIME '10:00' ELSE TIME '11:00' END,
-       event_date + CASE slot WHEN 1 THEN TIME '11:00' ELSE TIME '12:00' END,
-       CASE slot WHEN 1 THEN 41 ELSE 40 END
-FROM generated_sessions;
+INSERT INTO sessions (conference_id, room_id, title, start_time, end_time, capacity)
+SELECT c.id, :room_id, slot.title, c.start_date + slot.starts_at,
+       c.start_date + slot.starts_at + interval '1 hour', slot.capacity
+FROM generated_conferences c CROSS JOIN (VALUES
+    ('Практическая секция', TIME '10:00', 41),
+    ('Исследовательская секция', TIME '11:00', 40)
+) AS slot(title, starts_at, capacity);
 
 INSERT INTO reports (session_id, speaker_id, title, duration_minutes)
-SELECT s.id, a.participant_id,
-       CASE s.slot WHEN 1 THEN 'Разбор практического кейса' ELSE 'Методы исследования' END, 60
-FROM generated_sessions s
-JOIN generated_attendees a ON a.conference_id = s.conference_id AND a.seat_number = s.slot;
+SELECT s.id, a.participant_id, s.title, 60
+FROM sessions s JOIN generated_attendees a ON a.conference_id = s.conference_id
+WHERE s.room_id = :room_id AND a.seat_number = extract(hour FROM s.start_time) - 9;
 
 INSERT INTO session_registrations (session_id, registration_id)
 SELECT s.id, a.registration_id
-FROM generated_sessions s
-JOIN generated_attendees a
-    ON a.conference_id = s.conference_id AND a.seat_number BETWEEN 1 AND 80
-    AND s.slot = 1 + (a.seat_number - 1) / 40;
+FROM sessions s JOIN generated_attendees a ON a.conference_id = s.conference_id
+WHERE s.room_id = :room_id AND a.seat_number <= 80
+  AND extract(hour FROM s.start_time) = 10 + (a.seat_number - 1) / 40;
 
+DROP VIEW generated_attendees;
 CALL refresh_conference_statistics();
 
 COMMIT;

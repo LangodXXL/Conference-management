@@ -24,27 +24,44 @@ docker compose exec -T db sh -c 'PGPASSWORD="$DB_PASSWORD" psql -X -h localhost 
 psql -X -f sql/data/load-registrations.sql < registrations.csv
 ```
 
-## Модель данных
-
-```mermaid
-erDiagram
-    CONFERENCES ||--o{ REGISTRATIONS : receives
-    PARTICIPANTS ||--o{ REGISTRATIONS : makes
-    REGISTRATIONS ||--o| TICKETS : has
-    CONFERENCES ||--o{ SESSIONS : includes
-    ROOMS ||--o{ SESSIONS : hosts
-    SESSIONS ||--o{ REPORTS : includes
-    PARTICIPANTS ||--o{ REPORTS : presents
-    SESSIONS ||--o{ SESSION_REGISTRATIONS : reserves
-    REGISTRATIONS ||--o{ SESSION_REGISTRATIONS : books
-```
-
-Атрибуты сущностей определяются их первичными ключами. Дополнительные кандидатные ключи — email участника, пара корпуса и названия помещения, пара участника и конференции в регистрации и идентификатор регистрации в билете. Ключ бронирования состоит из секции и регистрации, дополнительных атрибутов в нём нет. Сумма покупки фиксируется в билете, а базовая цена хранится у конференции. `ON DELETE CASCADE` удаляет доклады и бронирования вместе с секцией. `ON DELETE RESTRICT` защищает оплаченные регистрации и занятые в расписании помещения. `ON UPDATE NO ACTION` сохраняет ссылки на стабильные идентификаторы.
-
 ## Проверки и эксперименты
 
 - `./gradlew test` запускает JUnit 5 и поднимает PostgreSQL 16 через Testcontainers. Нужен работающий Docker.
 - Для SQL-сценариев используйте две отдельные базы с миграциями. Настройте `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` и `PGPASSFILE` для роли владельца.
-- В первой базе выполните `psql -X -f sql/experiments/transactions.sql`, затем `psql -X -f sql/data/generate.sql` и `bash sql/experiments/concurrency.sh`. Два подключения сначала бронируют одно место дважды в отдельной схеме, затем проверяют, что рабочая схема принимает одну бронь и возвращает `23514` второй транзакции.
+- В первой базе выполните `psql -X -f sql/data/generate.sql` и `psql -X -f sql/experiments/transactions.sql`. Затем откройте два подключения для эксперимента ниже.
 - Во второй выполните `psql -X -v performance=1 -f sql/data/generate.sql`, затем `psql -X -f sql/experiments/optimization.sql`. Сценарий сравнивает три запроса на одинаковых данных и откатывает изменения индексов. [Измерения и влияние на запись](sql/experiments/optimization-results.tsv).
 - Лабораторные данные загружаются скриптом `sql/data/restore-original.sql` между запуском `./gradlew run --args=original-schema` и `./gradlew run`. Для уже существующей исходной схемы используется `./gradlew run --args=legacy`. Команды Flyway принимают `DB_URL`, `DB_USER` и `DB_PASSWORD`.
+
+### Конкурентное бронирование
+
+Триггер бронирования блокирует строки регистрации и секции обновлениями без изменения значений. Блокировка регистрации согласует бронь с отменой, а блокировка секции позволяет проверить свободное место после завершения конкурирующей транзакции. В `REPEATABLE READ` PostgreSQL отклоняет запись со старым снимком с кодом `40001`. Роль приложения вызывает функции покупки, бронирования и отмены, а к таблицам билетов и бронирований имеет доступ на чтение.
+
+Откройте два независимых подключения A и B к одной учебной базе через psql или DBeaver с автоматическим подтверждением команд вне `BEGIN`. В A создайте таблицу для моделирования одного свободного места.
+
+```sql
+CREATE TABLE experiment_bookings (registration_id bigint PRIMARY KEY);
+```
+
+В обоих подключениях выполните первые две команды до вставок. Оба увидят ноль броней.
+
+```sql
+BEGIN;
+SELECT count(*) FROM experiment_bookings;
+```
+
+В A выполните `INSERT INTO experiment_bookings VALUES (1); COMMIT;`. В B выполните `INSERT INTO experiment_bookings VALUES (2); COMMIT;`. В A подтвердите аномалию командой `SELECT count(*) FROM experiment_bookings;`. Результат — две брони. Удалите экспериментальную таблицу командой `DROP TABLE experiment_bookings;`.
+
+Для проверки защиты найдите идентификаторы секции и двух регистраций.
+
+```sql
+SELECT p.email, a.session_id, r.id AS registration_id
+FROM participants p
+JOIN registrations r ON r.participant_id = p.id
+JOIN session_availability a ON a.conference_id = r.conference_id
+WHERE a.available_seats = 1
+  AND p.email IN ('demo-1-81@example.test', 'demo-1-82@example.test');
+```
+
+В A выполните `BEGIN;` и `SELECT * FROM book_session(<session_id>, <id для 81>);`, подставив числа. В B выполните `BEGIN;` и тот же вызов с идентификатором участника 82. Пока A держит транзакцию, вызов в B ждёт. В A выполните `COMMIT;`. B получит ошибку `23514` о заполненной секции. В B выполните `ROLLBACK;`.
+
+В любом подключении выполните `SELECT capacity, booking_count, available_seats FROM session_availability WHERE session_id = <session_id>;`. Результат — `41, 41, 0`. Чтобы повторить эксперимент, удалите бронь участника 81 в этой учебной базе от владельца схемы.

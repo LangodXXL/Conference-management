@@ -173,11 +173,13 @@ class ConferenceIntegrationTest {
             assertState("23514") { owner.book(session, cancelled) }
             assertState("23514") { owner.book(session, other) }
             assertState("23503") { owner.registration(999L, event) }
-            val start = today.plusDays(5).atStartOfDay()
-            val pricing = "SELECT conference_ticket_price(?, ?)"
-            assertEquals("1500.00", owner.value(pricing, event, start.minusHours(24).minusSeconds(1)).toString())
-            assertEquals("2000.00", owner.value(pricing, event, start.minusHours(24)).toString())
-            assertState("23514") { owner.value(pricing, event, start) }
+            val tomorrow = owner.conference("Tomorrow", today.plusDays(1))
+            val paidRegistration = owner.purchase(participant, tomorrow)
+            assertEquals("2000.00", owner.value(
+                "SELECT paid_price FROM tickets WHERE registration_id = ?", paidRegistration,
+            ).toString())
+            assertState("23505") { owner.purchase(participant, tomorrow) }
+            assertState("23514") { owner.execute("UPDATE tickets SET paid_type = 'offline'") }
         }
         db.app().use { application ->
             assertFalse(application.value("SELECT has_schema_privilege('public', 'CREATE')") as Boolean)

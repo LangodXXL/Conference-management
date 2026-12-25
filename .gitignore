@@ -5,14 +5,6 @@ build/
 *.iml
 out/
 
-*.pdf
-*.[mM][dD]
-!/README.md
-/conference-management.sql
 .env
 .env.*
 !.env.example
-*.jks
-*.keystore
-*.key
-.DS_Store

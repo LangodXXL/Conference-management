@@ -39,7 +39,7 @@ OVERRIDING SYSTEM VALUE VALUES
     (22, 'Татьяна', 'Лебедева', 'lebedeva@example.com', NULL),
     (23, 'Кирилл', 'Громов', 'gromov@example.com', NULL);
 
-ALTER TABLE public.participants ALTER COLUMN id RESTART WITH 25;
+ALTER TABLE public.participants ALTER COLUMN id RESTART WITH 24;
 
 INSERT INTO public.rooms (id, name, building, capacity)
 OVERRIDING SYSTEM VALUE VALUES
@@ -48,7 +48,7 @@ OVERRIDING SYSTEM VALUE VALUES
     (3, '302', 'Главный корпус', 60),
     (4, '301', 'Второй корпус', 100);
 
-ALTER TABLE public.rooms ALTER COLUMN id RESTART WITH 7;
+ALTER TABLE public.rooms ALTER COLUMN id RESTART WITH 5;
 
 INSERT INTO public.sessions (id, conference_id, room_id, title, start_time, end_time)
 OVERRIDING SYSTEM VALUE VALUES
@@ -75,7 +75,7 @@ OVERRIDING SYSTEM VALUE VALUES
     (7, 6, 3, 'Машинное обучение', 'Практическое применение нейронных сетей', 45),
     (1, 2, 1, 'Clean Architecture в Android', 'Проектирование многомодульных приложений', 115);
 
-ALTER TABLE public.reports ALTER COLUMN id RESTART WITH 9;
+ALTER TABLE public.reports ALTER COLUMN id RESTART WITH 8;
 
 INSERT INTO public.registrations (id, participant_id, conference_id, status)
 OVERRIDING SYSTEM VALUE VALUES
@@ -110,7 +110,7 @@ OVERRIDING SYSTEM VALUE VALUES
     (3, 3, 1, 'attended'),
     (4, 4, 1, 'attended');
 
-ALTER TABLE public.registrations ALTER COLUMN id RESTART WITH 54;
+ALTER TABLE public.registrations ALTER COLUMN id RESTART WITH 53;
 
 INSERT INTO public.tickets (id, paid_price, date, paid_type, participant_id, conference_id)
 OVERRIDING SYSTEM VALUE VALUES

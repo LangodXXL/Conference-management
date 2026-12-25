@@ -19,19 +19,6 @@ ALTER TABLE sessions
     ALTER COLUMN capacity SET NOT NULL,
     ADD CONSTRAINT chk_session_capacity CHECK (capacity > 0);
 
-UPDATE sessions s
-SET end_time = TIMESTAMP '2026-11-10 14:35:00'
-WHERE s.id = 2
-  AND s.start_time = TIMESTAMP '2026-11-10 12:00:00'
-  AND s.end_time = TIMESTAMP '2026-11-10 14:00:00'
-  AND (SELECT sum(r.duration_minutes) FROM reports r WHERE r.session_id = s.id) = 155
-  AND NOT EXISTS (
-      SELECT 1 FROM sessions other
-      WHERE other.room_id = s.room_id AND other.id <> s.id
-        AND other.start_time < TIMESTAMP '2026-11-10 14:35:00'
-        AND other.end_time > s.end_time
-  );
-
 INSERT INTO registrations (participant_id, conference_id)
 SELECT DISTINCT t.participant_id, t.conference_id
 FROM tickets t
@@ -48,6 +35,7 @@ FROM registrations r
 WHERE (t.participant_id, t.conference_id) = (r.participant_id, r.conference_id);
 ALTER TABLE tickets
     ALTER COLUMN registration_id SET NOT NULL,
+    ALTER COLUMN paid_price TYPE numeric(11, 2),
     ADD CONSTRAINT uq_ticket_registration UNIQUE (registration_id),
     ADD CONSTRAINT fk_ticket_registration FOREIGN KEY (registration_id)
         REFERENCES registrations (id) ON DELETE RESTRICT,

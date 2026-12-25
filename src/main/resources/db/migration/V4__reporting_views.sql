@@ -31,8 +31,11 @@ LEFT JOIN (
 ) b ON b.session_id = s.id;
 
 CREATE PROCEDURE refresh_conference_statistics()
-LANGUAGE sql AS $$
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp AS $$
     REFRESH MATERIALIZED VIEW conference_statistics;
 $$;
+
+REVOKE EXECUTE ON PROCEDURE refresh_conference_statistics() FROM PUBLIC;
 
 CALL refresh_conference_statistics();
